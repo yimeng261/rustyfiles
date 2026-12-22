@@ -872,6 +872,9 @@ pub struct MenuLayout {
     pub order: Vec<String>,
     pub quick_order: Vec<String>,
     pub places: std::collections::BTreeMap<String, MenuPlace>,
+    /// Restore explicit positions when a hidden command is shown again (#285).
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub previous_places: std::collections::BTreeMap<String, MenuPlace>,
     pub commands: std::collections::BTreeMap<String, MenuCommand>,
 }
 

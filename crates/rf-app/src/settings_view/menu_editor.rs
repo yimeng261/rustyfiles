@@ -143,6 +143,7 @@ fn label(id: &str) -> &'static str {
 #[derive(Default)]
 struct Editor {
     scene: usize,
+    visible_only: bool,
     search: Option<Entity<InputState>>,
 }
 impl Global for Editor {}
@@ -196,17 +197,43 @@ fn catalog(scene: &str, quick: bool, layout: &MenuLayout, prefs: &settings::Menu
 }
 
 fn default_place(s: &Settings, scene: &str, id: &str) -> MenuPlace {
-    if let Some(key) = id.strip_prefix("shell.") {
-        if s.menu.hidden_commands.iter().any(|k| k == key) { return MenuPlace::Hidden; }
-        if scene == "sidebar" || s.menu.shell_submenu { return MenuPlace::More; }
+    if !crate::menu_layout::inherited(&s.menu, id)
+        || id.strip_prefix("shell.").is_some_and(|key| s.menu.hidden_commands.iter().any(|k| k == key)) {
+        return MenuPlace::Hidden;
     }
+    default_position(s, scene, id)
+}
+
+fn default_position(s: &Settings, scene: &str, id: &str) -> MenuPlace {
+    if id.starts_with("shell.") && (scene == "sidebar" || s.menu.shell_submenu) { return MenuPlace::More; }
     if id == "rustyfiles" && s.menu.shell_submenu { return MenuPlace::More; }
-    if !crate::menu_layout::inherited(&s.menu, id) { return MenuPlace::Hidden; }
     if matches!(scene, "file" | "folder") && !s.menu_show_all && matches!(id,
         "duplicate" | "lockers" | "permanent" | "shortcut" | "selection_folder" | "disk" | "drive" | "alias" | "exclude" | "shelf") {
         return MenuPlace::Shift;
     }
     MenuPlace::Main
+}
+
+fn effective_place(s: &Settings, scene: &str, layout: &MenuLayout, id: &str) -> MenuPlace {
+    layout.places.get(id).copied().unwrap_or_else(|| default_place(s, scene, id))
+}
+
+fn set_visible(layout: &mut MenuLayout, id: &str, visible: bool, default: MenuPlace, position: MenuPlace) {
+    if !visible {
+        if let Some(previous) = layout.places.insert(id.to_owned(), MenuPlace::Hidden)
+            && previous != MenuPlace::Hidden {
+            layout.previous_places.insert(id.to_owned(), previous);
+        }
+        return;
+    }
+    // A command disabled globally needs an explicit position in this scene (#285).
+    if let Some(previous) = layout.previous_places.remove(id).filter(|v| *v != MenuPlace::Hidden) {
+        layout.places.insert(id.to_owned(), previous);
+    } else if default == MenuPlace::Hidden {
+        layout.places.insert(id.to_owned(), position);
+    } else {
+        layout.places.remove(id);
+    }
 }
 
 fn place_name(place: MenuPlace) -> &'static str {
@@ -222,11 +249,12 @@ fn placement(p: &Palette, scene: &'static str, id: String, selected: Option<Menu
     let inherit = format!("{} · {}", t!("Varsayılan"), place_name(default));
     let current = selected.map_or_else(|| inherit.clone(), |v| place_name(v).to_string());
     select_box(format!("layout-{scene}-{id}"), p, current, move |_| {
-        [None, Some(MenuPlace::Main), Some(MenuPlace::More), Some(MenuPlace::Shift), Some(MenuPlace::Hidden)]
-            .into_iter().map(|place| {
+        [None, Some(MenuPlace::Main), Some(MenuPlace::More), Some(MenuPlace::Shift)]
+            .into_iter().filter(|place| place.is_some() || default != MenuPlace::Hidden).map(|place| {
                 let key = id.clone();
                 let name = place.map_or_else(|| inherit.clone(), |v| place_name(v).to_string());
                 Choice::new(name, selected == place, move |_, cx| change(scene, cx, |l| {
+                    l.previous_places.remove(&key);
                     if let Some(value) = place { l.places.insert(key.clone(), value); }
                     else { l.places.remove(&key); }
                 }))
@@ -326,7 +354,7 @@ fn preview(s: &Settings, scene: &'static str, shift: bool, w: &mut Window, cx: &
                 more.push(Item::Separator);
                 continue;
             }
-            let place = layout.places.get(&id).copied().unwrap_or_else(|| default_place(s, scene, &id));
+            let place = effective_place(s, scene, &layout, &id);
             if quick && (place == MenuPlace::Main || (shift && place == MenuPlace::Shift))
                 && let Some((_, icon)) = crate::menu_layout::QUICK_ACTIONS.iter().find(|(key, _)| *key == id) {
                 buttons.push(fluent_menu::Quick::new(*icon, name, true, |_, _| {}));
@@ -348,11 +376,34 @@ fn preview(s: &Settings, scene: &'static str, shift: bool, w: &mut Window, cx: &
     fluent_menu::show(Menu { quick: buttons, items }, w.mouse_position(), w, cx);
 }
 
-fn rows(p: &Palette, s: &Settings, scene: &'static str, quick: bool, layout: &MenuLayout, query: &str) -> Vec<AnyElement> {
-    let entries = catalog(scene, quick, layout, &s.menu);
+fn filtered_entries(s: &Settings, scene: &str, quick: bool, layout: &MenuLayout, query: &str, visible_only: bool) -> Vec<(String, String)> {
+    let mut entries = catalog(scene, quick, layout, &s.menu);
+    if !query.is_empty() {
+        entries.retain(|(id, title)| title.to_lowercase().contains(query) || id.to_lowercase().contains(query));
+    }
+    if visible_only {
+        let mut after_separator = true;
+        entries.retain(|(id, _)| {
+            if id.starts_with('#') {
+                if after_separator { return false; }
+                after_separator = true;
+                return true;
+            }
+            if effective_place(s, scene, layout, id) == MenuPlace::Hidden { return false; }
+            after_separator = false;
+            true
+        });
+        if entries.last().is_some_and(|(id, _)| id.starts_with('#')) { entries.pop(); }
+    }
+    entries
+}
+
+fn rows(p: &Palette, s: &Settings, scene: &'static str, quick: bool, layout: &MenuLayout, entries: &[(String, String)]) -> Vec<AnyElement> {
     let mut rows = Vec::new();
     for (i, (key, title)) in entries.iter().enumerate() {
-        if !title.to_lowercase().contains(query) && !key.to_lowercase().contains(query) { continue; }
+        let default = default_place(s, scene, key);
+        let visible = layout.places.get(key).copied().unwrap_or(default) != MenuPlace::Hidden;
+        let position = default_position(s, scene, key);
         let accent = p.accent;
         let hover = p.hover;
         let id = key.clone();
@@ -363,11 +414,19 @@ fn rows(p: &Palette, s: &Settings, scene: &'static str, quick: bool, layout: &Me
             .on_drop(move |d: &Drag, _, cx| {
                 if d.scene == scene && d.quick == quick { move_row(scene, quick, &d.id, &id, cx); }
             })
+            .child(if key.starts_with('#') {
+                div().w(px(40.)).into_any_element()
+            } else {
+                let id = key.clone();
+                switch_track(SharedString::from(format!("layout-visible-{scene}-{key}")), p, visible, move |_, cx| {
+                    change(scene, cx, |l| set_visible(l, &id, !visible, default, position));
+                })
+            })
             .child(h_flex().id(SharedString::from(format!("layout-grip-{key}"))).flex_1().min_w(px(115.)).items_center().gap_2()
                 .cursor_move().on_drag(drag, |d: &Drag, _, _, cx| cx.new(|_| d.clone()))
                 .child(Icon::new(L::GripVertical).size(px(15.)).text_color(p.text_secondary))
                 .when(key.starts_with("shell."), |r| r.child(Icon::new(L::AppWindow).size(px(14.)).text_color(accent)))
-                .child(div().text_sm().child(title.clone())));
+                .child(div().text_sm().when(!visible, |r| r.text_color(p.text_secondary)).child(title.clone())));
         for (icon, tip, target) in [(L::ArrowUp, t!("Yukarı taşı"), i.checked_sub(1)), (L::ArrowDown, t!("Aşağı taşı"), Some(i + 1))] {
             if let Some((other, _)) = target.and_then(|n| entries.get(n)) {
                 let (id, other) = (key.clone(), other.clone());
@@ -384,6 +443,7 @@ fn rows(p: &Palette, s: &Settings, scene: &'static str, quick: bool, layout: &Me
                 keys.insert(0, id.clone());
                 change(scene, cx, |l| {
                     l.order = keys;
+                    l.previous_places.remove(&id);
                     l.places.insert(id.clone(), MenuPlace::Main);
                 });
             }));
@@ -402,14 +462,18 @@ fn rows(p: &Palette, s: &Settings, scene: &'static str, quick: bool, layout: &Me
                 change(scene, cx, |l| {
                     l.order = keys;
                     l.commands.remove(&id);
+                    l.previous_places.remove(&id);
                     l.places.remove(&id);
                 });
             }));
         }
         if key.starts_with('#') {
             row = row.child(div().h(px(1.)).w(px(180.)).bg(p.border));
+        } else if visible {
+            row = row.child(placement(p, scene, key.clone(), layout.places.get(key).copied(), default));
         } else {
-            row = row.child(placement(p, scene, key.clone(), layout.places.get(key).copied(), default_place(s, scene, key)));
+            let previous = layout.previous_places.get(key).copied().unwrap_or(position);
+            row = row.child(div().w(px(180.)).px_3().text_sm().text_color(p.text_secondary).child(place_name(previous)));
         }
         rows.push(row.into_any_element());
     }
@@ -419,6 +483,7 @@ fn rows(p: &Palette, s: &Settings, scene: &'static str, quick: bool, layout: &Me
 pub(super) fn editor(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
     let editor = cx.try_global::<Editor>();
     let index = editor.map_or(0, |e| e.scene);
+    let visible_only = editor.is_some_and(|e| e.visible_only);
     let (scene, title) = scenes()[index];
     let search = editor.and_then(|e| e.search.clone());
     let query = search.as_ref().map(|e| e.read(cx).value().trim().to_lowercase()).unwrap_or_default();
@@ -456,9 +521,16 @@ pub(super) fn editor(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
                     }), Button::cancel()], w, cx);
             })));
         panel = panel.child(div().text_xs().text_color(p.text_secondary).child(t!("Önizleme tüm olası komutları gösterir. Uygulama komutları ilk sağ tıklamadan sonra listelenir.")));
+        panel = panel.child(h_flex().px_2().gap_2().items_center()
+            .child(switch_track("menu-visible-only", p, visible_only, move |_, cx| {
+                cx.global_mut::<Editor>().visible_only = !visible_only;
+                cx.refresh_windows();
+            }))
+            .child(div().text_sm().child(t!("Yalnızca görünür komutları göster"))));
         let mut empty = true;
         for (quick, heading) in [(true, t!("Hızlı işlemler")), (false, t!("Menü komutları"))] {
-            let items = rows(p, s, scene, quick, &layout, &query);
+            let entries = filtered_entries(s, scene, quick, &layout, &query, visible_only);
+            let items = rows(p, s, scene, quick, &layout, &entries);
             if items.is_empty() { continue; }
             empty = false;
             panel = panel.child(div().pt_2().text_sm().font_weight(FontWeight::SEMIBOLD).child(heading))
@@ -472,7 +544,66 @@ pub(super) fn editor(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
 #[cfg(test)]
 mod tests {
     use super::{builtins, catalog, label, parse_layout, scenes, MenuCommand, MenuLayout, MenuPlace};
-    use crate::settings::MenuPrefs;
+    use super::{default_place, default_position, effective_place, filtered_entries, set_visible};
+    use crate::settings::{MenuPrefs, Settings};
+
+    #[test]
+    fn visibility_round_trips_explicit_and_inherited_positions() {
+        use MenuPlace::*;
+        for place in [None, Some(Main), Some(More), Some(Shift)] {
+            let mut layout = MenuLayout::default();
+            if let Some(value) = place { layout.places.insert("quick.copy".into(), value); }
+            let original = layout.clone();
+            set_visible(&mut layout, "quick.copy", false, Main, Main);
+            assert_eq!(layout.places["quick.copy"], Hidden);
+            let mut saved = parse_layout(&serde_json::to_string(&layout).unwrap()).unwrap();
+            assert_eq!(toml::from_str::<MenuLayout>(&toml::to_string(&saved).unwrap()).unwrap(), layout);
+            set_visible(&mut saved, "quick.copy", true, Main, Main);
+            assert_eq!(saved, original);
+        }
+    }
+
+    #[test]
+    fn showing_legacy_hidden_commands_overrides_global_switches() {
+        use MenuPlace::*;
+        let mut s = Settings::default();
+        s.menu.copy_path = false;
+        s.menu.create_shortcut = false;
+        s.menu_show_all = false;
+        s.menu.shell_submenu = true;
+        s.menu.hidden_commands.push("test".into());
+        let mut layout = parse_layout(r#"{"order":[],"quick_order":[],"commands":{},"places":{"copy_path":"hidden"}}"#).unwrap();
+        for (id, place) in [("copy_path", Main), ("shortcut", Shift), ("shell.test", More)] {
+            assert_eq!(effective_place(&s, "file", &layout, id), Hidden);
+            set_visible(&mut layout, id, true, default_place(&s, "file", id), default_position(&s, "file", id));
+            assert_eq!(effective_place(&s, "file", &layout, id), place);
+        }
+    }
+
+    #[test]
+    fn visible_filter_keeps_shift_and_more_and_cleans_up_separators() {
+        use MenuPlace::*;
+        let mut s = Settings::default();
+        s.menu.copy_path = false;
+        s.menu.hidden_commands.push("test".into());
+        let mut layout = MenuLayout::default();
+        layout.order = ["#1", "open", "#2", "copy_path", "#3", "shell.test", "custom.1", "#4"].map(String::from).to_vec();
+        layout.commands.insert("custom.1".into(), MenuCommand { name: "Demo".into(), program: "demo.exe".into(), args: vec![] });
+        for (id, _) in catalog("file", false, &layout, &s.menu) {
+            if !id.starts_with('#') && id != "copy_path" && id != "shell.test" { layout.places.insert(id, Hidden); }
+        }
+        assert!(filtered_entries(&s, "file", false, &layout, "", true).is_empty());
+        layout.places.insert("open".into(), Shift);
+        layout.places.insert("custom.1".into(), More);
+        layout.places.insert("quick.copy".into(), Hidden);
+        let ids = |quick, query, visible| filtered_entries(&s, "file", quick, &layout, query, visible)
+            .into_iter().map(|(id, _)| id).collect::<Vec<_>>();
+        assert_eq!(ids(false, "", true), ["open", "#2", "custom.1"]);
+        assert_eq!(ids(false, "demo", true), ["custom.1"]);
+        assert!(ids(true, "quick.copy", true).is_empty());
+        assert_eq!(ids(true, "quick.copy", false), ["quick.copy"]);
+        assert!(ids(false, "", false).starts_with(&layout.order));
+    }
 
     #[test]
     fn every_scene_has_distinct_translated_commands() {
