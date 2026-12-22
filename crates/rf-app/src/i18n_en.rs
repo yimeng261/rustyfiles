@@ -4,6 +4,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Klasörün boş alanı", "Folder background"),
     ("Masaüstü öğesi", "Desktop item"),
     ("Masaüstünün boş alanı", "Desktop background"),
+    ("Menü gölgesi", "Menu shadow"),
+    ("Menülerin ve açılır listelerin kenarlarını arka plandan ayırmak için yumuşak bir gölge gösterir.", "Show a soft shadow to separate menus and drop-down lists from the background."),
     ("Komut ara", "Search commands"),
     ("Yalnızca görünür komutları göster", "Show only visible commands"),
     ("Ana menü", "Main menu"),

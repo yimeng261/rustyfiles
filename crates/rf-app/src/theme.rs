@@ -477,21 +477,72 @@ pub fn main_window_material(wanted: WindowBackgroundAppearance) -> WindowBackgro
 
 /// Style an interactive popup. On Windows 10 the system cannot hide its border or round its corners (issue 4333).
 pub fn style_popup(window: &Window, cx: &mut App, dark: bool, small_corners: bool) -> isize {
+    style_popup_frame(window, cx, dark, small_corners, false)
+}
+
+pub fn win10_popup() -> bool {
+    cfg!(windows) && matches!(rf_win::osver::build(), 1..22000)
+}
+
+pub fn style_menu_popup(window: &Window, cx: &mut App, dark: bool, small_corners: bool) -> isize {
+    let shadow = cx.global::<crate::settings::Settings>().menu_shadow;
+    style_popup_frame(window, cx, dark, small_corners, shadow)
+}
+
+fn style_popup_frame(window: &Window, cx: &mut App, dark: bool, small_corners: bool, shadow: bool) -> isize {
     let hwnd = crate::look::window::hwnd_of(window);
     rf_win::window::set_dark_mode(hwnd, dark);
     #[cfg(windows)]
-    if hwnd != 0 && matches!(rf_win::osver::build(), 1..22000) {
+    if hwnd != 0 && win10_popup() {
         let handle = window.window_handle();
         // A frame change can call back into GPUI. Do it outside the update, and only while this popup is still open.
         cx.spawn(async move |cx| {
             if handle.update(cx, |_, w, _| crate::look::window::hwnd_of(w)).ok() == Some(hwnd) {
-                if let Err(e) = rf_win::window::fit_popup_frame(hwnd, if small_corners { 4 } else { 8 }) {
+                let radius = if small_corners { 4 } else { 8 };
+                if let Err(e) = rf_win::window::fit_popup_frame(hwnd, radius) {
                     log::warn!("popup frame: {e}");
+                } else if shadow && let Err(e) = rf_win::window::attach_popup_shadow(hwnd, radius, dark) {
+                    log::warn!("popup shadow: {e}");
                 }
             }
         }).detach();
     }
     hwnd
+}
+
+// The light file pane and the Acrylic fallback both end up at #F9F9F9 on Windows 10.
+// Keep custom card colours and the OLED theme intact.
+fn menu_card(p: &Palette, black: bool) -> Hsla {
+    if black { return p.window_bg; }
+    if !p.dark && p.card_bg == hex(0xF9F9F9) { return hex(0xFFFFFF); }
+    if p.dark && p.card_bg == hex(0x2C2C2C) { return hex(0x303030); }
+    p.card_bg
+}
+
+pub fn menu_colors(p: &Palette) -> (Hsla, Hsla) {
+    if !win10_popup() { return (p.card_bg, p.border); }
+    let line = Hsla { a: p.border.a.max(0.15), ..p.border };
+    (menu_card(p, black_popups()), line)
+}
+
+/// Solid panels already budget a border. Overlay it on borderless panels so row heights,
+/// scroll thresholds and submenu anchors stay aligned at fractional scaling (#4333).
+pub fn menu_surface(panel: Div, p: &Palette, bordered: bool, fill: Option<Hsla>, glass: bool) -> Div {
+    if !win10_popup() {
+        return if bordered {
+            panel.rounded(RADIUS).bg(p.card_bg).border_1().border_color(p.border).shadow_lg()
+        } else {
+            panel.when_some(fill, |d, f| d.bg(f))
+        };
+    }
+    let radius = if glass { px(4.) } else { RADIUS };
+    let (card, line) = menu_colors(p);
+    let panel = panel.relative().rounded(radius).bg(if glass { fill.unwrap_or(card) } else { card });
+    if bordered {
+        panel.border_1().border_color(line)
+    } else {
+        panel.child(div().absolute().inset_0().rounded(radius).border_1().border_color(line))
+    }
 }
 
 /// The material of a popup (a menu, a flyout, a drop-down list): real glass when it was opened from a window that shows glass,
@@ -669,6 +720,16 @@ pub fn command_bar_h(explorer: bool) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::{Palette, apply_explorer_light, glass_bar_wash, glass_washes, hex, properties_acrylic_for, solid_window_bg, window_glass_for};
+
+    #[test]
+    fn menu_cards_separate_from_the_file_pane_and_keep_theme_overrides() {
+        assert_eq!(super::menu_card(&Palette::light(), false), hex(0xFFFFFF));
+        assert_eq!(super::menu_card(&Palette::dark(), false), hex(0x303030));
+        assert_eq!(super::menu_card(&Palette::black(), true), hex(0));
+        let mut custom = Palette::light();
+        custom.card_bg = hex(0xFAEEE0);
+        assert_eq!(super::menu_card(&custom, false), custom.card_bg);
+    }
 
     #[test]
     fn other_windows_get_glass_only_for_the_glass_material_on_windows_outside_black() {

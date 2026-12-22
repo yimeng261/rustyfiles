@@ -9,7 +9,6 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::v_flex;
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::glass_watch::{self, PopupGlass};
@@ -99,7 +98,7 @@ pub fn toggle(key: &'static str, pos: Point<Pixels>, width: f32, body: Body, exp
     // the app window keeps its active look (Mica, caption) while the flyout has focus
     gpui_platform_windows::KEEP_ACTIVE_LOOK.store(true, std::sync::atomic::Ordering::Relaxed);
     let r = cx.open_window_sync(opts, move |w, cx| {
-        let hwnd = crate::theme::style_popup(w, cx, dark, liquid);
+        let hwnd = crate::theme::style_menu_popup(w, cx, dark, liquid);
         crate::glass::keep_out_of_capture(hwnd);
         cx.new(|cx| FlyoutView::new(key, width, body, liquid.then_some(dark), explorer_style, w, cx))
     });
@@ -166,10 +165,7 @@ impl Render for FlyoutView {
         let width = self.width;
         // over glass a wash, or the plain fill until the glass runs (never a see-through panel with nothing behind it)
         let fill = self.glass.as_ref().map(|g| glass_watch::panel_fill(p.dark, g.fallback())).or_else(|| crate::theme::popup_fill(&p));
-        v_flex()
-            .size_full()
-            .when(self.explorer_style, |d| d.rounded(crate::theme::RADIUS).bg(p.card_bg).border_1().border_color(p.border).shadow_lg())
-            .when(!self.explorer_style, |d| d.when_some(fill, |d, f| d.bg(f)))
+        crate::theme::menu_surface(v_flex().size_full(), &p, self.explorer_style, fill, self.glass.is_some())
             .track_focus(&self.focus)
             // (a window of its own, opened without the main window's root: the font chosen in Settings is set here, issue 913)
             .font_family(gpui_kit::component::theme::Theme::global(cx).font_family.clone())

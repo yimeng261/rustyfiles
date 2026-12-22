@@ -3071,7 +3071,7 @@ fn open_popup(ops: &Entity<Ops>, owner: AnyWindowHandle, cx: &mut App) -> Option
     };
     let ops = ops.clone();
     let r = cx.open_window_sync(opts, move |w, cx| {
-        let hwnd = theme::style_popup(w, cx, dark, false);
+        let hwnd = theme::style_menu_popup(w, cx, dark, liquid);
         crate::glass::keep_out_of_capture(hwnd);
         cx.new(|cx| ScView::new(ops, explorer_style, liquid, dark, w, cx))
     });
@@ -3128,17 +3128,8 @@ impl Render for ScView {
         let ops = self.ops.clone();
         let panel = panel(&ops, &p, cx);
         let vh = window.viewport_size().height;
-        v_flex()
-            .size_full()
-            // (the Acrylic window is the surface; a Windows without it gets the plain fill)
-            .when(self.explorer_style, |d| d.rounded(theme::RADIUS).bg(p.card_bg).border_1().border_color(p.border).shadow_lg())
-            .when(!self.explorer_style, |d| {
-                let fill = match &self.glass {
-                    Some(g) => Some(crate::glass_watch::panel_fill(p.dark, g.fallback())),
-                    None => crate::theme::popup_fill(&p),
-                };
-                d.when_some(fill, |d, f| d.bg(f))
-            })
+        let fill = self.glass.as_ref().map(|g| crate::glass_watch::panel_fill(p.dark, g.fallback())).or_else(|| theme::popup_fill(&p));
+        theme::menu_surface(v_flex().size_full(), &p, self.explorer_style, fill, self.glass.is_some())
             .track_focus(&self.focus)
             // (a window of its own, opened without the main window's root: the font chosen in Settings is set here, issue 913)
             .font_family(gpui_kit::component::theme::Theme::global(cx).font_family.clone())

@@ -937,7 +937,7 @@ fn open_level(
         ..Default::default()
     };
     let r = cx.open_window_sync(opts, move |w, cx| {
-        let hwnd = theme::style_popup(w, cx, dark, liquid);
+        let hwnd = theme::style_menu_popup(w, cx, dark, liquid);
         if opaque && os_corners {
             rf_win::window::set_rounded_no_border(hwnd);
         }
@@ -1019,14 +1019,8 @@ impl Render for LevelView {
         if self.menu.read(cx).glide_busy(level) {
             window.request_animation_frame();
         }
-        // Solid menus take their colors from the theme.
-        let surface = if self.opaque {
-            div().size_full().rounded(theme::RADIUS).bg(p.card_bg).border_1().border_color(p.border).shadow_lg()
-        } else {
-            let fill = self.glass.as_ref().map(|g| glass_watch::panel_fill(p.dark, g.fallback())).or_else(|| theme::popup_fill(&p));
-            div().size_full().when_some(fill, |d, f| d.bg(f))
-        };
-        surface
+        let fill = self.glass.as_ref().map(|g| glass_watch::panel_fill(p.dark, g.fallback())).or_else(|| theme::popup_fill(&p));
+        theme::menu_surface(div().size_full(), &p, self.opaque, fill, self.glass.is_some())
             .track_focus(&self.focus)
             // (a window of its own, opened without the main window's root: the font chosen in Settings is set here, issue 913)
             .font_family(gpui_kit::component::theme::Theme::global(cx).font_family.clone())
@@ -2113,6 +2107,8 @@ impl Render for MenuView {
         let area = Bounds::new(point(px(0.), px(0.)), vp);
         let levels = self.levels();
         let rects = self.layout(area, self.pos);
+        let (card, line) = theme::menu_colors(&p);
+        let shadow = !theme::win10_popup() || cx.global::<crate::settings::Settings>().menu_shadow;
         let mut panels: Vec<AnyElement> = Vec::new();
         for (lv, (items, r)) in levels.iter().zip(&rects).enumerate() {
             let (x, y) = (f32::from(r.origin.x), f32::from(r.origin.y));
@@ -2125,10 +2121,10 @@ impl Render for MenuView {
                     .top(px(y))
                     .w(px(self.width()))
                     .rounded(theme::RADIUS)
-                    .bg(p.card_bg)
+                    .bg(card)
                     .border_1()
-                    .border_color(p.border)
-                    .shadow_lg()
+                    .border_color(line)
+                    .when(shadow, |d| d.shadow_lg())
                     .text_color(p.text)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())

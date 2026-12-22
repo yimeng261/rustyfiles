@@ -880,6 +880,12 @@ mod lenient_tests {
     use super::{DEFAULT_EXPLORER_SIDEBAR_WIDTH, DEFAULT_SIDEBAR_WIDTH, Settings};
 
     #[test]
+    fn old_settings_get_menu_shadows_and_an_explicit_opt_out_is_kept() {
+        assert!(Settings::parse_lenient("").unwrap().menu_shadow);
+        assert!(!Settings::parse_lenient("menu_shadow = false").unwrap().menu_shadow);
+    }
+
+    #[test]
     fn popup_material_defaults_to_automatic_and_parses_saved_choices() {
         use super::MenuMaterial;
         assert_eq!(Settings::parse_lenient("").unwrap().menu_material, MenuMaterial::Automatic);

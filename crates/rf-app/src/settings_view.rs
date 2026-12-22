@@ -3992,6 +3992,15 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             sw("scrollbar-always", p, s.scrollbar_always, |s, v| s.scrollbar_always = v),
         )));
     }
+    if theme::win10_popup() {
+        v.insert(4, (ag(AppearanceGroup::Theme), card(
+            p,
+            L::Layers,
+            t!("Menü gölgesi"),
+            Some(t!("Menülerin ve açılır listelerin kenarlarını arka plandan ayırmak için yumuşak bir gölge gösterir.")),
+            sw("menu-shadow", p, s.menu_shadow, |s, v| s.menu_shadow = v),
+        )));
+    }
     // HyperGlass look, right under the backdrop card (index 3) while Glass is the material
     if s.backdrop_in_use() == BackdropPref::Glass || crate::glass::forced() {
         v.insert(3, (ag(AppearanceGroup::Theme), hyperglass_card(p, s, cx)));

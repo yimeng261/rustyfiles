@@ -304,7 +304,7 @@ fn open(key: SharedString, field: Bounds<Pixels>, choices: Vec<Choice>, window: 
     let opaque = matches!(background, WindowBackgroundAppearance::Opaque);
     let key_open = key.clone();
     let opened = cx.open_window_sync(opts, move |w, cx| {
-        let hwnd = theme::style_popup(w, cx, dark, liquid);
+        let hwnd = theme::style_menu_popup(w, cx, dark, liquid);
         crate::glass::keep_out_of_capture(hwnd);
         cx.new(|cx| SelectView::new(key_open, choices, search, main, liquid.then_some(dark), opaque, w, cx))
     });
@@ -631,11 +631,9 @@ impl Render for SelectView {
         } else {
             self.glass.as_ref().map(|g| glass_watch::panel_fill(p.dark, g.fallback())).or_else(|| theme::popup_fill(&p))
         };
-        v_flex()
-            .size_full()
+        theme::menu_surface(v_flex().size_full(), &p, false, fill, liquid)
             .px(px(m.pad_x))
             .py(px(m.pad_y))
-            .when_some(fill, |d, f| d.bg(f))
             // (a window of its own, opened without the main window's root: the font chosen in Settings is set here, issue 913)
             .font_family(gpui_kit::component::theme::Theme::global(cx).font_family.clone())
             .text_color(p.text)
