@@ -3,6 +3,8 @@
 //! description, and its control (a switch, a drop-down that opens our Acrylic menu, buttons) —
 //! or an expander with child settings.
 
+mod menu_editor;
+
 use crate::settings_find::{FIND_PEAK, FIND_PULSES, FIND_PULSE_MS, find_mark_for, pulse_opacity};
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -1262,6 +1264,9 @@ fn link_row(p: &Palette, id: &'static str, icon: L, title: &str, desc: Option<&s
 pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, scroll: &ScrollHandle) -> AnyElement {
     use gpui_kit::component::input::InputState;
     let at = ui(cx).at;
+    if at.sub == Some(Sub::ContextMenu) {
+        menu_editor::ensure_search(window, cx);
+    }
     let page = at.sub.and_then(old_page_of);
     PAGE_SCROLL.with(|h| *h.borrow_mut() = Some(scroll.clone()));
     // (the page is built while its tab's view is drawn: that view)
@@ -2468,6 +2473,7 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
 
     part_at(v.len(), Sub::ContextMenu);
     v.push(section(p, t!("Sağ tık menüsü")));
+    v.push(menu_editor::editor(p, s, cx));
     let m = s.menu.clone();
     let pp = *p;
     v.push(expander(

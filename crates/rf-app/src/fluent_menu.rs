@@ -183,6 +183,7 @@ impl Item {
     }
 }
 
+#[derive(Clone)]
 pub struct Quick {
     pub icon: L,
     pub tip: SharedString,
@@ -214,7 +215,7 @@ fn split_tip(tip: &str) -> (String, Option<String>) {
 
 /// The quick buttons as ordinary rows at the top of the menu, a separator under them (`MenuPrefs::quick_as_rows`): the row of icons
 /// is gone and nothing it offered is lost. Each row keeps its button's access key, which the menu's own rows never take.
-fn quick_into_rows(menu: Menu) -> Menu {
+pub(crate) fn quick_into_rows(menu: Menu) -> Menu {
     if menu.quick.is_empty() {
         return menu;
     }
@@ -294,6 +295,7 @@ const SHELL_WAIT: Duration = Duration::from_millis(120);
 const HOVER_DELAY: Duration = Duration::from_millis(220);
 
 pub struct MenuView {
+    pub(crate) layout: Option<crate::menu_layout::ShellLayout>,
     quick: Vec<Quick>,
     root: Rc<Vec<Item>>,
     /// Bumped by `set_root` (the root popup must be rebuilt).
@@ -440,6 +442,7 @@ fn show_ex(
     let main = window.window_handle();
     let menu = if cx.global::<crate::settings::Settings>().menu.quick_as_rows { quick_into_rows(menu) } else { menu };
     let view = cx.new(|cx| MenuView {
+        layout: None,
         quick: menu.quick,
         // (rows the settings turn off leave their separators behind: two in a row, or one at an end, issue 4351)
         root: Rc::new(without_stray_separators(menu.items)),
@@ -1267,6 +1270,16 @@ impl MenuView {
 
     pub fn set_pending(&mut self, key: &'static str, p: Pending, cx: &mut Context<Self>) {
         self.pending_since.remove(key);
+        if key == "more" && let Some(layout) = self.layout.take() {
+            let late = self.popup.as_ref().is_some_and(|popup| popup.late_shell);
+            let root = layout.merge(p, late, &self.pending);
+            self.held.remove(key);
+            if let Some(ready) = self.first_shell.take() {
+                let _ = ready.send(());
+            }
+            self.set_root(root, cx);
+            return;
+        }
         let empty = matches!(&p, Pending::Ready(v) if v.is_empty());
         // a held-back row whose items came: it joins the menu at the end
         if !empty && matches!(p, Pending::Ready(_)) && let Some(item) = self.held.remove(key) {
@@ -1783,7 +1796,7 @@ fn placeholder(text: &str) -> Item {
 
 /// Every side button as a row of its own, right under its row (Settings › General › "Variants as buttons beside their command" off), in
 /// submenus too.
-fn expand_sides(items: Vec<Item>) -> Vec<Item> {
+pub(crate) fn expand_sides(items: Vec<Item>) -> Vec<Item> {
     let mut out = Vec::with_capacity(items.len() + 2);
     for item in items {
         match item {
